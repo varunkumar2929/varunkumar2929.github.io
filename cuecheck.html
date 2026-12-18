@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CueCheck • Subtitle review</title>
+<style>*{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:30px 5%;font:16px/1.5 system-ui;color:#152c32;background:#f5f5ee}header{display:flex;justify-content:space-between;border-bottom:1px solid #acc0bb;padding-bottom:16px}b{color:#006653}h1{font-size:clamp(32px,6vw,56px);letter-spacing:-.05em;line-height:1.04;margin-bottom:15px}section{background:#123937;color:white;padding:24px;border-radius:16px;margin:22px 0}input,button,.pick{padding:11px;border-radius:7px;border:1px solid #a3b7ae;font:inherit}input{width:86px;margin-left:5px}button,.pick{background:white;color:#143733;cursor:pointer;font-weight:600}.pick{background:#c8f789;position:relative}.pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer;margin:0}.pick:focus-within{outline:3px solid orange}button:disabled{opacity:.55}nav{display:flex;flex-wrap:wrap;gap:14px;align-items:center}article{margin:12px 0;background:white;border-left:4px solid #cc6e43;padding:15px;overflow-wrap:anywhere}small,footer{color:#516763}footer{margin-top:32px}h2{letter-spacing:-.03em}p{margin:6px 0}summary{cursor:pointer}</style>
+<header><b>◩ CueCheck</b><small>LOCAL ONLY &nbsp; / &nbsp; SRT</small></header>
+<h1>Catch subtitle errors<br>before delivery.</h1>
+<p>Check multiple UTF-8 files on your device. Export an issue list without the dialogue.</p>
+<section><nav><label class="pick">Choose .srt files<input type=file multiple accept=".srt" id="files"></label><button id="sample">Run sample</button><button id="save" disabled>Export CSV</button></nav><hr style="border:0;border-top:1px solid #52716c;margin:24px 0">
+<nav><label>Max chars/sec<input type=number min=1 value=20 id="speed"></label><label>Chars/line<input type=number min=1 value=42 id="widthLimit"></label><label>Max lines<input type=number min=1 value=2 id="lines"></label></nav></section>
+<h2 id="status" aria-live="polite">Ready for your first batch</h2><div id="results"></div>
+<footer>Adjust thresholds to your client’s brief. Counts Unicode code points including spaces, excluding line breaks and common formatting tags. Hindi combining marks may count separately. Check timing against the video manually. No translation or accuracy scoring. No uploads or file changes.</footer>
+<script>
+const example=`1
+00:00:00,000 --> 00:00:02,000
+चलो, अब शुरू करें।
+
+2
+00:00:01,800 --> 00:00:02,300
+Wait for the blue light!
+
+3
+00:00:03,200 --> 00:00:03,000
+Oops.`;
+function audit(name,raw,speed,width,lines){
+let issues=[],latest=-1,last=-1,count=0
+const time=s=>{let [h,m,b,c]=s.split(/[:,]/).map(Number);return ((h*60+m)*60+b)*1000+c}
+const data=raw.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim()
+if(!data)return {count,issues:[[name,'—','—','Empty file']]}
+for(let [i,block] of data.split(/\n[ \t]*\n+/).entries()){
+let [num,t,...body]=block.split('\n'),id='Block '+(i+1)
+const flag=msg=>issues.push([name,id,t?.match(/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9],[0-9]{3}/ )?.[0]||'—',msg])
+if(!/^\d+$/.test(num.trim())){flag('Invalid cue number or missing blank separator');continue}
+id=num.trim()
+let match=t?.trim().match(/^(\d{2,}:[0-5]\d:[0-5]\d,\d{3})\s*-->\s*(\d{2,}:[0-5]\d:[0-5]\d,\d{3})$/)
+if(!match){flag('Malformed or unsupported timing');continue}
+count++
+let a=time(match[1]),b=time(match[2])
+if(a<last)flag('Out of sequence')
+else if(a<latest)flag('Starts before an earlier cue ends')
+last=a
+if(b<=a){flag('End must follow start');continue}
+latest=Math.max(latest,b)
+if(body.some(x=>x.includes('-->')))flag('Check missing blank line between cues')
+let n=body.map(x=>[...x.replace(/<\/?(?:i|b|u|font)(?:\s[^>]*)?>/gi,'').trim()].length)
+let total=n.reduce((s,x)=>s+x,0)
+if(!total)flag('Missing dialogue')
+if(n.length>lines)flag(n.length+' lines')
+if(Math.max(...n)>width)flag('Longest line '+Math.max(...n)+' characters')
+if(total*1000>speed*(b-a))flag((1000*total/(b-a)).toFixed(1)+' chars/sec')
+}
+return {count,issues}}
+const quote=x=>'"'+String(x).replace(/^[\s]*[=+@-]/,m=>"'"+m).replaceAll('"','""')+'"'
+const el=id=>document.getElementById(id)
+let batch=[],rows=[]
+function render(){
+let limits=['speed','widthLimit','lines'].map(k=>Number(el(k).value))
+el('results').replaceChildren();el('save').disabled=true
+if(limits.some(v=>!Number.isInteger(v)||v<1)){el('status').textContent='Use positive whole numbers';return}
+let runs=batch.map(([n,t])=>audit(n,t,...limits))
+rows=runs.flatMap(x=>x.issues)
+el('status').textContent=batch.length+' files · '+runs.reduce((a,b)=>a+b.count,0)+' timed cues · '+rows.length+' flags'
+for(let r of rows.slice(0,200)){let item=document.createElement('article');item.textContent=r.join('   /   ');el('results').append(item)}
+if(rows.length>200)el('results').append('Showing 200 flags. Export for all rows.')
+el('save').disabled=!rows.length}
+el('sample').onclick=()=>{batch=[['demo.srt',example]];render()}
+el('files').onchange=async e=>{try{let next=[];for(let f of e.target.files)next.push([f.name,new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer())]);batch=next;render()}catch{batch=[];render();el('status').textContent='Read failed. Check UTF-8 encoding.'}}
+document.querySelectorAll('input[type=number]').forEach(x=>x.oninput=render)
+el('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+[['File','Cue','Start','Flag'],...rows].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));a.download='cue-review.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+</script></html>
